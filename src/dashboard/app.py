@@ -124,7 +124,7 @@ st.sidebar.caption("Barras = Dados coletados.")
 
 df_hist = (
     df_raw.set_index("timestamp")
-    .resample("H")
+    .resample("h")
     .size()
     .reset_index(name="count")
 )
@@ -157,7 +157,7 @@ fig_timeline.update_traces(
 
 selection = st.sidebar.plotly_chart(
     fig_timeline,
-    use_container_width=True,
+    width="stretch",
     config={"displayModeBar": False},
     on_select="rerun",
 )
@@ -339,7 +339,7 @@ fig_line.update_layout(
     yaxis_title="Índice Unificado",
     legend=dict(orientation="h", y=1.1),
 )
-st.plotly_chart(fig_line, use_container_width=True)
+st.plotly_chart(fig_line, width="stretch")
 
 col_pm, col_gas = st.columns(2)
 
@@ -362,7 +362,7 @@ with col_pm:
         template=TEMPLATE_GRAFICO,
     )
     fig_pm.update_layout(coloraxis_showscale=False)
-    st.plotly_chart(fig_pm, use_container_width=True)
+    st.plotly_chart(fig_pm, width="stretch")
 
 with col_gas:
     df_gas = (
@@ -383,7 +383,7 @@ with col_gas:
         template=TEMPLATE_GRAFICO,
     )
     fig_gas.update_layout(coloraxis_showscale=False)
-    st.plotly_chart(fig_gas, use_container_width=True)
+    st.plotly_chart(fig_gas, width="stretch")
 
 st.subheader("🚨 Histórico de Alertas")
 df_anomalias = df_view[
@@ -403,7 +403,7 @@ if not df_anomalias.empty:
                 "gases_ppm",
             ]
         ],
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         column_config={
             "timestamp": st.column_config.DatetimeColumn(
