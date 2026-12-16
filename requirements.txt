@@ -1,8 +1,8 @@
-streamlit
+streamlit>=1.51
 pymongo
 requests
 numpy
-pandas
+pandas>=2.2
 joblib
 scikit-learn
 plotly

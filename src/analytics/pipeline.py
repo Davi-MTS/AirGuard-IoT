@@ -46,7 +46,15 @@ CONFIG = {
 }
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+
 logger = logging.getLogger(__name__)
+
+# Anomaly thresholds (shared by model training and anomaly checks)
+DEVIATION_LIMIT = 25.0      # measured index above model expectation
+INDEX_CRITICAL = 100        # unified vector index
+PM25_HIGH = 55              # ug/m3
+GAS_HIGH = 800              # ppm
+MIN_TRAIN_ROWS = 50         # below this, fall back to training on the whole batch
 
 
 class AirQualityPipeline:
@@ -120,6 +128,38 @@ class AirQualityPipeline:
 
         return df
 
+    @staticmethod
+    def _new_model():
+        return RandomForestRegressor(n_estimators=50, max_depth=10, random_state=42, n_jobs=-1)
+
+    def _fit_baseline(self, X, y, df):
+        """
+        Fit the "expected behaviour" model on normal readings only.
+
+        Training on the whole batch lets the model learn the anomalies it is
+        supposed to detect, which pulls the baseline up along with them. So:
+        1. drop readings that already break a fixed threshold;
+        2. fit, drop readings that deviate from that fit by more than
+           DEVIATION_LIMIT, and fit again on what is left.
+        Falls back to the whole batch if too few readings remain.
+        """
+        normal = ~(
+            (df["carga_poluente"] > INDEX_CRITICAL)
+            | (df["pm25"] > PM25_HIGH)
+            | (df["gases_ppm"] > GAS_HIGH)
+        )
+        if normal.sum() < MIN_TRAIN_ROWS:
+            return self._new_model().fit(X, y)
+
+        model = self._new_model().fit(X[normal], y[normal])
+        residual = y - model.predict(X)
+        normal &= residual <= DEVIATION_LIMIT
+        if normal.sum() >= MIN_TRAIN_ROWS:
+            model = self._new_model().fit(X[normal], y[normal])
+
+        logger.info(f"Baseline trained on {int(normal.sum())}/{len(df)} normal readings.")
+        return model
+
     def detect_anomalies(self, df):
         """
         Detect anomalies using a RandomForestRegressor as a baseline model.
@@ -137,10 +177,7 @@ class AirQualityPipeline:
         if self.model is None or minutes_since_train > CONFIG["RETRAIN_INTERVAL_MINUTES"]:
             logger.info(f"🧠 Training anomaly model (last train: {int(minutes_since_train)} min ago)...")
             try:
-                self.model = RandomForestRegressor(
-                    n_estimators=50, max_depth=10, random_state=42, n_jobs=-1
-                )
-                self.model.fit(X, y)
+                self.model = self._fit_baseline(X, y, df)
                 self.last_retrain_time = now
             except Exception as e:
                 logger.error(f"Error training model: {e}")
@@ -156,17 +193,17 @@ class AirQualityPipeline:
             reasons = []
             is_anomaly = False
 
-            if row["desvio_modelo"] > 25.0:
+            if row["desvio_modelo"] > DEVIATION_LIMIT:
                 reasons.append(f"Poluição acima do padrão para {row['hora_do_dia']}h")
                 is_anomaly = True
 
-            if row["carga_poluente"] > 100:
+            if row["carga_poluente"] > INDEX_CRITICAL:
                 reasons.append("Índice Vetorial Crítico")
                 is_anomaly = True
-            elif row["pm25"] > 55:
+            elif row["pm25"] > PM25_HIGH:
                 reasons.append("Poeira Alta")
                 is_anomaly = True
-            elif row["gases_ppm"] > 800:
+            elif row["gases_ppm"] > GAS_HIGH:
                 reasons.append("Gases Altos")
                 is_anomaly = True
 
@@ -197,7 +234,7 @@ class AirQualityPipeline:
 
     def send_alert_email(self, anomaly_records):
         """Send e-mail alert with cooldown to avoid spam."""
-        critical = anomaly_records[anomaly_records["carga_poluente"] > 100]
+        critical = anomaly_records[anomaly_records["carga_poluente"] > INDEX_CRITICAL]
 
         if critical.empty:
             return
